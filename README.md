@@ -60,7 +60,9 @@ The default mode requires a detected USB-C connection, MagSafe connection, or ex
 1. **Check iMessage.** Enter your iMessage email or phone number with country code. Click **Send test**, allow access to Messages, and check that your receiving device shows a notification.
 2. **Try the siren.** Click **Test siren…** and confirm. Press the mute key during the test. The sound should resume, then your original volume and mute settings should return when the test ends.
 3. **Arm the Mac.** Connect the charger or accessory, check **Connections**, and choose your mode. Click **Arm Sentinel** and wait for **Armed**. You can lock the screen and close the app window. Keep the lid open.
-4. **Disarm.** Click the shield in the menu bar and select **Disarm**. During an alarm, click the bell and select **Stop alarm and disarm**. Authenticate when macOS prompts you.
+4. **Disarm.** Open Sentinel Beeps and select **Disarm**. During an alarm, select **Stop alarm and disarm**. Authenticate when macOS prompts you.
+
+**Finding the window** — Click the menu bar shield (a bell during an alarm), click Sentinel Beeps in the Dock, or switch to it with **⌘Tab**. When Sentinel is active, **⌘1** opens its window. Closing the window leaves monitoring running.
 
 To test both alerts together, unplug your only active charger while armed. The siren will sound and Sentinel will attempt to send a real iMessage. Avoid disconnecting mounted storage.
 
