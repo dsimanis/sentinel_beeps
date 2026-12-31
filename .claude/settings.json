@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "model": "claude-sonnet-5-6",
+  "env": {
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-6"
+  },
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "Bash(make test)",
+      "Bash(make probe)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(open *)",
+      "Bash(osascript *)"
+    ],
+    "deny": [
+      "Read(~/Library/Messages/**)"
+    ]
+  }
+}
