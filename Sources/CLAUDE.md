@@ -13,4 +13,4 @@
 ## Concurrency
 
 - `SentinelService` is `@MainActor`; `AlarmAudio` keeps all playback state on its own serial queue.
-- Async callbacks in `SentinelService` compare `session` before acting, so a result that arrives after disarming is dropped. New callbacks need the same check.
+- Callbacks that can outlive an alarm (alarm send, replies, audio, authentication) compare `session` before acting. New ones need the same check.

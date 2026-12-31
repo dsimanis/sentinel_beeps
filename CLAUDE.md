@@ -19,7 +19,7 @@ The app is built to `build/Sentinel Beeps.app`. Ad hoc signing means macOS may a
 
 ## Real side effects
 
-The commands above are safe to run. Using the running app is not, so ask before doing it:
+`make test` and `make probe` are safe to run. `make` and `make verify` overwrite `build/Sentinel Beeps.app`, so ask first if it's running from there. Using the running app has real effects, so ask before doing it:
 
 - **Send test**, or a triggered alarm, sends a real iMessage.
 - **Test siren**, or a triggered alarm, unmutes the speakers and raises them to at least 85%.
