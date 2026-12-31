@@ -2,7 +2,7 @@
 description: Prepare a new version of Sentinel Beeps (version numbers, README, build, manual checks).
 argument-hint: "<version, for example 1.3>"
 disable-model-invocation: true
-allowed-tools: Bash(git status *) Bash(git log *) Bash(git diff *) Bash(make) Bash(make probe) Bash(plutil -extract *)
+allowed-tools: Bash(git status *) Bash(git log *) Bash(git diff *) Bash(make) Bash(make probe) Bash(plutil -extract *) Bash(pgrep -fl SentinelBeeps)
 ---
 
 # Prepare a release
@@ -46,6 +46,8 @@ Change only those two values with the Edit tool. `plutil -replace` would rewrite
 Describe each change in user-visible behavior in the section that already covers it. The README has no version number or changelog, so don't add one.
 
 ## 5. Build and check
+
+First run `pgrep -fl SentinelBeeps`. If the app is running from `build/`, ask before `make`, which overwrites that copy.
 
 Run `make`, then `make probe`. Then read both numbers from `build/Sentinel Beeps.app/Contents/Info.plist` to confirm the built app has them. Run one `plutil -extract` command per value with the path written out, because chained commands and shell variables aren't pre-approved. If anything fails, stop and show the output.
 
