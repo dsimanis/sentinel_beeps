@@ -9,9 +9,12 @@ final class SentinelService: ObservableObject {
     @Published private(set) var detector = Detector()
     @Published private(set) var snapshot = Hardware.read()
     @Published private(set) var powerOnly = UserDefaults.standard.bool(forKey: "externalPowerOnly")
+    @Published private(set) var remoteDisarm = UserDefaults.standard.bool(forKey: "remoteDisarm")
+    @Published var confirmRemote = false
     @Published var recipient = UserDefaults.standard.string(forKey: "destination") ?? "" {
         didSet {
             if oldValue != recipient {
+                cancelReplies()
                 feedback = nil
                 error = nil
             }
@@ -28,6 +31,9 @@ final class SentinelService: ObservableObject {
     var onChange: (() -> Void)?
     private let monitor = Monitor()
     private let audio = AlarmAudio()
+    private let inbox = ReplyInbox()
+    private var replyTask: Task<Void, Never>?
+    private var authContext: LAContext?
     private var activity: NSObjectProtocol?
     private var session = UUID()
     private var testTimer: Timer?
@@ -60,6 +66,26 @@ final class SentinelService: ObservableObject {
         error = nil
     }
 
+    func setRemoteDisarm(_ enabled: Bool) {
+        guard !active, !busy else { return }
+        error = nil
+        if enabled && !checkInbox() { return }
+        cancelReplies()
+        remoteDisarm = enabled
+        UserDefaults.standard.set(enabled, forKey: "remoteDisarm")
+        feedback = enabled ? "Use Send test to verify replies from your iPhone." : nil
+    }
+
+    private func checkInbox() -> Bool {
+        do {
+            _ = try inbox.baseline()
+            return true
+        } catch {
+            self.error = error.localizedDescription + " You can also turn off iMessage disarm."
+            return false
+        }
+    }
+
     func setLogin(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() }
@@ -79,6 +105,7 @@ final class SentinelService: ObservableObject {
 
     func prepare(sendTest: Bool) {
         guard !active, !busy else { return }
+        cancelReplies()
         error = nil
         feedback = nil
         guard let handle = Messages.handle(recipient) else {
@@ -86,6 +113,7 @@ final class SentinelService: ObservableObject {
             return
         }
         if !sendTest {
+            if remoteDisarm && !checkInbox() { return }
             guard canPlay() else { return }
             guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
                 error = "Set up a Mac password before arming."
@@ -94,15 +122,25 @@ final class SentinelService: ObservableObject {
         }
         recipient = handle
         UserDefaults.standard.set(handle, forKey: "destination")
+        let challenge: ReplyChallenge?
+        do {
+            challenge = sendTest && remoteDisarm
+                ? try ReplyChallenge(recipient: handle, baseline: inbox.baseline(), isTest: true) : nil
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
         checking = true
         feedback = sendTest ? "Sending test…" : "Checking Messages access…"
-        Messages.perform(to: handle, body: sendTest ? "Sentinel Beeps test. No alarm was triggered." : "") { [weak self] failure in
+        let body = sendTest ? "Sentinel Beeps test. No alarm was triggered." + (challenge?.instructions ?? "") : ""
+        Messages.perform(to: handle, body: body) { [weak self] failure in
             guard let self else { return }
             self.checking = false
             self.feedback = nil
             if let failure { self.error = failure; return }
             if sendTest {
-                self.feedback = "Test submitted to Messages. Check your receiving device."
+                if let challenge { self.watchReplies(challenge) }
+                else { self.feedback = "Test submitted to Messages. Check your receiving device." }
                 return
             }
             self.arm()
@@ -131,12 +169,74 @@ final class SentinelService: ObservableObject {
         let token = session
         let date = Date().formatted(date: .abbreviated, time: .standard)
         let name = Host.current().localizedName ?? "Mac"
+        var challenge: ReplyChallenge?
+        if remoteDisarm {
+            do {
+                challenge = try ReplyChallenge(recipient: recipient, baseline: inbox.baseline(), isTest: false)
+            } catch {
+                self.error = "Remote disarm unavailable. " + error.localizedDescription
+            }
+        }
         feedback = "Sending alarm…"
-        Messages.perform(to: recipient, body: "Sentinel Beeps alarm on \(name) — \(reason) at \(date).") { [weak self] failure in
-            guard let self, self.session == token else { return }
-            self.feedback = failure.map { "iMessage failed. \($0)" } ?? "Alarm submitted to Messages."
+        let body = "Sentinel Beeps alarm on \(name) — \(reason) at \(date)." + (challenge?.instructions ?? "")
+        Messages.perform(to: recipient, body: body) { [weak self] failure in
+            guard let self, self.session == token, self.ringing else { return }
+            if let failure { self.feedback = "iMessage failed. \(failure)" }
+            else if let challenge { self.watchReplies(challenge) }
+            else { self.feedback = "Alarm submitted to Messages." }
         }
         onChange?()
+    }
+
+    private func cancelReplies() {
+        replyTask?.cancel()
+        replyTask = nil
+    }
+
+    private func watchReplies(_ challenge: ReplyChallenge) {
+        cancelReplies()
+        feedback = challenge.isTest ? "Waiting 2 minutes for your test reply…" : "Waiting up to 10 minutes for your reply…"
+        let token = session
+        replyTask = Task { [weak self, inbox] in
+            var current = challenge
+            while !Task.isCancelled {
+                let replies: [ReplyInbox.Reply]
+                do {
+                    replies = try await Task.detached(priority: .utility) {
+                        try inbox.replies(to: challenge.recipient, after: challenge.baseline,
+                                          since: challenge.started, now: Date())
+                    }.value
+                } catch ReplyInbox.Failure.busy {
+                    replies = []
+                } catch {
+                    guard !Task.isCancelled, self?.session == token else { return }
+                    self?.feedback = "Reply check failed. " + error.localizedDescription
+                    return
+                }
+                guard !Task.isCancelled, let self, self.session == token, self.remoteDisarm,
+                      self.recipient == challenge.recipient,
+                      challenge.isTest ? !self.active : self.ringing else { return }
+                switch current.evaluate(replies) {
+                case .accepted:
+                    if challenge.isTest {
+                        self.feedback = "Reply verified. Test complete."
+                    } else {
+                        self.finishDisarm()
+                        self.feedback = "Disarmed by iMessage."
+                        Messages.perform(to: challenge.recipient, body: "Sentinel Beeps disarmed on \(Host.current().localizedName ?? "Mac").") { _ in }
+                    }
+                    return
+                case .expired:
+                    self.feedback = challenge.isTest ? "Test reply expired." : "Reply expired. Disarm on this Mac."
+                    return
+                case .locked:
+                    self.feedback = challenge.isTest ? "Too many attempts. Send a new test." : "Too many attempts. Disarm on this Mac."
+                    return
+                case .waiting:
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
+        }
     }
 
     private func startAudio() {
@@ -152,6 +252,7 @@ final class SentinelService: ObservableObject {
         guard !active, !busy else { return }
         error = nil
         guard canPlay() else { return }
+        if replyTask != nil { cancelReplies(); feedback = nil }
         testing = true
         session = UUID()
         startAudio()
@@ -183,22 +284,35 @@ final class SentinelService: ObservableObject {
         guard active, !authenticating else { return }
         authenticating = true
         error = nil
+        let context = LAContext()
+        authContext = context
+        let token = session
         Task {
-            defer { authenticating = false }
+            defer { authenticating = false; authContext = nil }
             do {
-                let accepted = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
+                let accepted = try await context.evaluatePolicy(.deviceOwnerAuthentication,
                     localizedReason: "Disarm Sentinel Beeps and stop the alarm.")
-                guard accepted else { return }
-                shutDown()
-                monitor.start(armed: false)
-                onChange?()
+                guard accepted, session == token else { return }
+                finishDisarm()
             } catch {
+                guard session == token else { return }
                 self.error = "Authentication canceled or unavailable. Sentinel is still active."
             }
         }
     }
 
+    private func finishDisarm() {
+        error = nil
+        feedback = nil
+        shutDown()
+        monitor.start(armed: false)
+        onChange?()
+    }
+
     func shutDown() {
+        session = UUID()
+        cancelReplies()
+        authContext?.invalidate()
         if testing { stopTest() } else { stopAudio() }
         detector.disarm()
         if let activity {

@@ -13,6 +13,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#alarm-modes">Alarm modes</a> ·
   <a href="#first-use">First use</a> ·
+  <a href="#disarm-by-imessage">Remote disarm</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
@@ -66,11 +67,29 @@ The default mode requires a detected USB-C connection, MagSafe connection, or ex
 
 To test both alerts together, unplug your only active charger while armed. The siren will sound and Sentinel will attempt to send a real iMessage. Avoid disconnecting mounted storage.
 
+## Disarm by iMessage
+
+If someone calls to explain a disconnect and you confirm it’s safe, you can stop the alarm from your iPhone. **Disarm by iMessage** is optional and off by default. It works with either alarm mode.
+
+1. Use your own iMessage phone number or email as the recipient. Your Mac and iPhone need to share an Apple Account, and messages you send on the phone must appear on the Mac in the same conversation.
+2. While disarmed, turn on **Disarm by iMessage** and select **Open Full Disk Access…**. Add Sentinel Beeps under **System Settings → Privacy & Security → Full Disk Access**. Quit and reopen the app, then turn on the switch and select **Enable**.
+3. Click **Send test**. On your iPhone, send just the four words at the end of the test message back into that conversation. The Mac should show **Reply verified. Test complete.** within two minutes. This test stays silent and leaves Sentinel disarmed.
+4. Arm Sentinel and lock the Mac. During an alarm, reply with the **new** four words within **10 minutes**. For example, if the alert ends with `maple lantern river fox`, send exactly that line. Sentinel stops the siren, disarms, and asks Messages to send confirmation.
+
+Capitalization, extra spaces, and a final period are fine. Send a new message instead of editing one. Five incorrect four-word replies close remote disarm for that alarm. If your reply doesn’t sync in time, use Touch ID or your password on the Mac.
+
+> [!IMPORTANT]
+> The phrase proves access to the conversation. Sentinel cannot distinguish your iPhone from someone typing on your unlocked Mac or another device signed in to your account. Lock the Mac and keep message previews private. Keep this option off if you require local authentication for every disarm.
+
 ## Privacy and permissions
 
 Monitoring runs locally in your login session. Sentinel stores the recipient and mode in your Mac’s preferences. It uses the [Messages script](Resources/Message.applescript) to send alerts through your account. There’s no separate server or sign-up.
 
-Arming checks Messages access without sending anything. Each alarm makes one attempt to send a message like this one, with the Mac name, trigger, and time.
+**Full Disk Access** is a [broad macOS permission](https://support.apple.com/en-us/149699). Only the optional reply feature needs it. Its [read-only SQLite query](Sources/ReplyInbox.swift) checks database availability and records a starting row number. During a reply test or alarm, it checks for new sent iMessages in the configured one-to-one conversation every two seconds. It ignores incoming messages, groups, SMS, RCS, edits, and reactions. Sentinel keeps no separate message history. The phrase remains in Messages like any other text.
+
+The Messages database format is undocumented and may change. Repeat the reply test after macOS updates, moving the app, or rebuilding. If access fails before arming, turn the feature off to use the local alarm and outgoing alerts. Losing access during an alarm leaves the siren running.
+
+Arming checks Messages access without sending anything. Each alarm makes one attempt to send a message like this one, with the Mac name, trigger, and time. Remote disarm adds instructions and a fresh phrase.
 
 > Sentinel Beeps alarm on Alex’s MacBook — External power disconnected at Dec 29, 2026, 12:45:03 PM.
 
@@ -105,7 +124,7 @@ Sentinel listens for speaker changes through Core Audio and checks again every 2
 
 | Command | What it does |
 | --- | --- |
-| `make test` | Runs simulated disconnects and checks recipient validation, speaker levels, and the siren waveform without sending messages or playing sound. |
+| `make test` | Checks simulated disconnects, reply verification against a synthetic database, recipient validation, and audio behavior without reading personal messages, sending alerts, or playing sound. |
 | `make probe` | Reads this Mac’s ports and power state, then runs a silent 3.5-second playback check without changing speaker levels. |
 | `make verify` | Builds the app and checks its property lists and code signature. |
 

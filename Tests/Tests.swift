@@ -2,7 +2,7 @@ import Foundation
 
 @main
 enum Tests {
-    static func main() {
+    static func main() throws {
         var count = 0
         func check(_ condition: Bool, _ name: String) {
             guard condition else { fatalError("Failed: \(name)") }
@@ -85,6 +85,7 @@ enum Tests {
         let pcm = Siren.samples()
         check(pcm.count == 96000 && pcm.first == 0 && pcm.last == 0, "stereo loop format")
         check(pcm.allSatisfy { abs($0) < 0.6 } && pcm.contains { $0 > 0.55 }, "non-silent bounded waveform")
+        try ReplyTests.run(check)
         print("\(count) tests passed")
     }
 }

@@ -1,6 +1,6 @@
 SWIFTC = xcrun swiftc -module-cache-path build/cache -enable-bare-slash-regex -target arm64-apple-macosx27.0
 APP = build/Sentinel Beeps.app
-CORE = Sources/Monitor.swift Sources/Speaker.swift Sources/Siren.swift Sources/Messages.swift
+CORE = Sources/Monitor.swift Sources/Speaker.swift Sources/Siren.swift Sources/Messages.swift Sources/ReplyInbox.swift Sources/ReplyChallenge.swift
 SIGN_IDENTITY ?= -
 
 .PHONY: all app test probe verify
@@ -26,7 +26,7 @@ build/Sentinel.icns: Tools/Icon.swift
 test: build/tests
 	build/tests
 
-build/tests: $(CORE) Tests/Tests.swift
+build/tests: $(CORE) Tests/Tests.swift Tests/ReplyTests.swift
 	mkdir -p build
 	$(SWIFTC) $^ -o $@
 

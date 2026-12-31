@@ -24,12 +24,21 @@ enum Messages {
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        // The script source is fixed. Neither argument is parsed as AppleScript.
-        process.arguments = [script.path, destination, message]
+        // Keep the one-time phrase out of command-line arguments and script source.
+        process.arguments = [script.path, destination]
+        let input = Pipe()
+        process.standardInput = input
         let errors = Pipe()
         process.standardError = errors
         process.standardOutput = FileHandle.nullDevice
         do { try process.run() } catch { return error.localizedDescription }
+        do {
+            try input.fileHandleForWriting.write(contentsOf: Data(message.utf8))
+            try input.fileHandleForWriting.close()
+        } catch {
+            try? input.fileHandleForWriting.close()
+            return "Couldn’t pass the message to Messages."
+        }
         let data = errors.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         if process.terminationStatus == 0 { return nil }

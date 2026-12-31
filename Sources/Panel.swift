@@ -93,6 +93,33 @@ struct Panel: View {
         .disabled(service.active || service.busy)
     }
 
+    private var remote: some View {
+        Toggle(isOn: Binding(get: { service.remoteDisarm }, set: { enabled in
+            if enabled { service.confirmRemote = true }
+            else { service.setRemoteDisarm(false) }
+        })) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Disarm by iMessage").fontWeight(.medium)
+                Text("Reply from your iPhone with the four words in the alert.")
+                    .foregroundStyle(.secondary).font(.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .disabled(service.active || service.busy)
+        .alert("Allow disarming by iMessage?", isPresented: $service.confirmRemote) {
+            Button("Cancel", role: .cancel) {}
+            Button("Open Full Disk Access…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            Button("Enable") { service.setRemoteDisarm(true) }
+        } message: {
+            Text("Use your own iMessage address on the same Apple Account. Anyone able to read and reply from your account can disarm the alarm for 10 minutes. Lock your Mac when away. Sentinel sends a confirmation after disarming.\n\nFull Disk Access is a broad permission. Sentinel reads new sent messages in this chat during alarms and reply tests. Grant access, reopen Sentinel, then enable this switch.")
+        }
+    }
+
     private var alerts: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("iMessage recipient", systemImage: "message").font(.headline)
@@ -103,6 +130,7 @@ struct Panel: View {
                     .disabled(Messages.handle(service.recipient) == nil)
             }
             .disabled(service.active || service.busy)
+            remote
             if let feedback = service.feedback {
                 Text(feedback).foregroundStyle(.secondary).font(.callout).textSelection(.enabled)
             }

@@ -1,6 +1,9 @@
+use framework "Foundation"
+
 on run argv
     set targetHandle to item 1 of argv
-    set alertText to item 2 of argv
+    set inputData to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
+    set alertText to (current application's NSString's alloc()'s initWithData:inputData encoding:4) as text
     with timeout of 15 seconds
         tell application id "com.apple.MobileSMS"
             set senderAccount to first account whose service type is iMessage
