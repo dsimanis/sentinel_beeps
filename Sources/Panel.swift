@@ -114,7 +114,7 @@ struct Panel: View {
                 Text("Disarm by iMessage").fontWeight(.medium)
                 Text(service.replySetup.issue != nil ? "Setup incomplete. Restore access or cancel setup to arm." :
                      service.remoteDisarm && !service.active ? "Messages readable. Use Send test to verify replies." :
-                     "Reply from your iPhone with the four words in the alert.")
+                     "Reply “disarm” from the exact iMessage address above.")
                     .foregroundStyle(.secondary).font(.caption)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,7 +125,7 @@ struct Panel: View {
             Button("Cancel", role: .cancel) {}
             Button("Enable") { enableReplies() }
         } message: {
-            Text("Use your own iMessage address on the same Apple Account. Anyone able to read and reply from your account can disarm the alarm for 10 minutes. Lock your Mac when away.\n\nSentinel needs access to ~/Library/Messages to check replies during alarms and tests. If access is missing, Enable opens Full Disk Access in System Settings.")
+            Text("Send “disarm” from the same iMessage address in the alert chat within 10 minutes. Anyone who can send from that address can disarm the alarm. Lock your Mac when away.\n\nSentinel needs access to ~/Library/Messages to check replies during alarms and tests. If access is missing, Enable opens Full Disk Access in System Settings.")
         }
         if let issue = service.replySetup.issue {
             Text(issue.localizedDescription).foregroundStyle(.orange).font(.callout)

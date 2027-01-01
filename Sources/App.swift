@@ -34,6 +34,22 @@ final class App: NSObject, NSApplicationDelegate {
     static func main() {
         // Run from the installed bundle so macOS checks the app's own identity.
         switch CommandLine.arguments.dropFirst().first {
+        case "--check-recent-replies":
+            guard UserDefaults.standard.bool(forKey: "remoteDisarm"),
+                  let recipient = Messages.handle(UserDefaults.standard.string(forKey: "destination") ?? "") else {
+                print("Configure a recipient and enable Disarm by iMessage first.")
+                return
+            }
+            // Read-only troubleshooting. No alarm session or message transport.
+            let now = Date()
+            do {
+                let scan = try ReplyInbox().scan(to: recipient, after: 0,
+                    since: now.addingTimeInterval(-3600), now: now)
+                print("Last hour, up to 64 recent direct iMessages.", scan.summary)
+            } catch {
+                print(error.localizedDescription)
+            }
+            return
         case "--check-configuration":
             print("Open at login:", LoginItem.description)
             print("Messages database:", ReplyInbox().checkAccess()?.localizedDescription ?? "readable")

@@ -49,6 +49,23 @@ struct ReplyInbox {
         let body: String
     }
 
+    struct Scan {
+        var verified: [Reply] = []
+        var checked = 0
+        var unreadable = 0
+        var receivedCommands = 0
+        var sentCommands = 0
+        var missingSender = 0
+        var differentSender = 0
+        var rejectedCommands: Int { missingSender + differentSender }
+
+        var summary: String {
+            "Checked \(checked) rows. Unreadable or long bodies: \(unreadable). " +
+            "Matching received commands: \(receivedCommands). Matching sent commands: \(sentCommands). " +
+            "Missing sender: \(missingSender). Different sender: \(differentSender)."
+        }
+    }
+
     var url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db")
 
     private func read<T>(_ operation: (OpaquePointer) throws -> T) throws -> T {
@@ -100,21 +117,28 @@ struct ReplyInbox {
         }
     }
 
+    // A self-message can sync as both a sent row and a received row.
+    // For a received row the local address identifies the recipient. Only
+    // the iMessage handle identifies its sender. Never substitute one for the other.
     private static let query = """
-        SELECT m.ROWID, m.text, m.attributedBody
+        SELECT m.ROWID, m.text, m.attributedBody, m.is_from_me,
+               CASE WHEN m.is_from_me = 1 THEN NULLIF(m.destination_caller_id, '')
+                    WHEN m.is_from_me = 0 AND h.service = 'iMessage' THEN NULLIF(h.id, '')
+               END COLLATE NOCASE IN (?4, ?5, ?6) AS sender_matches
         FROM message AS m
         JOIN chat_message_join AS j ON j.message_id = m.ROWID
         JOIN chat AS c ON c.ROWID = j.chat_id
+        LEFT JOIN handle AS h ON h.ROWID = m.handle_id AND m.is_from_me = 0
         WHERE m.ROWID > ?1 AND m.date >= ?2 AND m.date <= ?3
-          AND c.style = 45 AND c.chat_identifier = ?4 COLLATE NOCASE
+          AND c.style = 45 AND c.chat_identifier COLLATE NOCASE IN (?4, ?5, ?6)
           AND m.service = 'iMessage' AND m.item_type = 0 AND m.error = 0
           AND m.associated_message_type = 0 AND m.cache_has_attachments = 0
           AND COALESCE(m.date_edited, 0) = 0 AND COALESCE(m.date_retracted, 0) = 0
-          AND m.is_from_me = 1 AND m.is_sent = 1
-        ORDER BY m.ROWID ASC LIMIT 64
+          AND (m.is_from_me = 0 OR (m.is_from_me = 1 AND m.is_sent = 1))
+        ORDER BY m.ROWID DESC LIMIT 64
         """
 
-    func replies(to recipient: String, after baseline: Int64, since start: Date, now: Date) throws -> [Reply] {
+    func scan(to recipient: String, after baseline: Int64, since start: Date, now: Date) throws -> Scan {
         try read { db in
             let cursor = try statement(Self.query, db: db)
             defer { sqlite3_finalize(cursor) }
@@ -122,15 +146,27 @@ struct ReplyInbox {
             sqlite3_bind_int64(cursor, 2, Int64(start.timeIntervalSinceReferenceDate * 1e9))
             sqlite3_bind_int64(cursor, 3, Int64(now.timeIntervalSinceReferenceDate * 1e9))
             sqlite3_bind_text(cursor, 4, recipient, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-            var replies = [Reply]()
+            let prefix = recipient.contains("@") ? "mailto:" : "tel:"
+            sqlite3_bind_text(cursor, 5, prefix + recipient, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            let shortPrefix = recipient.contains("@") ? "E:" : "P:"
+            sqlite3_bind_text(cursor, 6, shortPrefix + recipient, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            var scan = Scan()
             while true {
                 switch sqlite3_step(cursor) {
-                case SQLITE_DONE: return replies
+                case SQLITE_DONE: return scan
                 case SQLITE_BUSY, SQLITE_LOCKED: throw Failure.busy
                 case SQLITE_ROW:
-                    if let body = Self.body(cursor) {
-                        replies.append(Reply(id: sqlite3_column_int64(cursor, 0), body: body))
+                    scan.checked += 1
+                    guard let body = Self.body(cursor) else { scan.unreadable += 1; continue }
+                    guard ReplyChallenge.isCommand(body) else { continue }
+                    guard sqlite3_column_int(cursor, 4) == 1 else {
+                        if sqlite3_column_type(cursor, 4) == SQLITE_NULL { scan.missingSender += 1 }
+                        else { scan.differentSender += 1 }
+                        continue
                     }
+                    if sqlite3_column_int(cursor, 3) == 0 { scan.receivedCommands += 1 }
+                    else { scan.sentCommands += 1 }
+                    scan.verified.append(Reply(id: sqlite3_column_int64(cursor, 0), body: body))
                 default: throw Failure.access
                 }
             }

@@ -24,7 +24,7 @@ enum Messages {
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        // Keep the one-time phrase out of command-line arguments and script source.
+        // Keep message text out of command-line arguments and script source.
         process.arguments = [script.path, destination]
         let input = Pipe()
         process.standardInput = input

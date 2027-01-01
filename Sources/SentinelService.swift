@@ -195,19 +195,20 @@ final class SentinelService: ObservableObject {
 
     private func watchReplies(_ challenge: ReplyChallenge) {
         cancelReplies()
-        feedback = challenge.isTest ? "Waiting 2 minutes for your test reply…" : "Waiting up to 10 minutes for your reply…"
+        feedback = challenge.isTest ? "Send “disarm” from \(challenge.recipient) within 2 minutes to verify." :
+            "Waiting up to 10 minutes for “disarm” from \(challenge.recipient)…"
         let token = session
         replyTask = Task { [weak self, inbox] in
             var current = challenge
             while !Task.isCancelled {
-                let replies: [ReplyInbox.Reply]
+                let scan: ReplyInbox.Scan
                 do {
-                    replies = try await Task.detached(priority: .utility) {
-                        try inbox.replies(to: challenge.recipient, after: challenge.baseline,
-                                          since: challenge.started, now: Date())
+                    scan = try await Task.detached(priority: .utility) {
+                        try inbox.scan(to: challenge.recipient, after: challenge.baseline,
+                                       since: challenge.started, now: Date())
                     }.value
                 } catch ReplyInbox.Failure.busy {
-                    replies = []
+                    scan = ReplyInbox.Scan()
                 } catch {
                     guard !Task.isCancelled, self?.session == token else { return }
                     self?.feedback = "Reply check failed. " + error.localizedDescription
@@ -216,7 +217,7 @@ final class SentinelService: ObservableObject {
                 guard !Task.isCancelled, let self, self.session == token, self.remoteDisarm,
                       self.recipient == challenge.recipient,
                       challenge.isTest ? !self.active : self.ringing else { return }
-                switch current.evaluate(replies) {
+                switch current.evaluate(scan.verified) {
                 case .accepted:
                     if challenge.isTest {
                         self.feedback = "Reply verified. Test complete."
@@ -229,10 +230,12 @@ final class SentinelService: ObservableObject {
                 case .expired:
                     self.feedback = challenge.isTest ? "Test reply expired." : "Reply expired. Disarm on this Mac."
                     return
-                case .locked:
-                    self.feedback = challenge.isTest ? "Too many attempts. Send a new test." : "Too many attempts. Disarm on this Mac."
-                    return
                 case .waiting:
+                    if scan.differentSender > 0 {
+                        self.feedback = "Ignored “disarm” from a different address. Check Send & Receive on your iPhone and send from \(challenge.recipient)."
+                    } else if scan.missingSender > 0 {
+                        self.feedback = "Ignored “disarm” because Messages didn’t identify the sender. Waiting for a verified reply."
+                    }
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
