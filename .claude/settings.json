@@ -16,7 +16,21 @@
       "Bash(osascript *)"
     ],
     "deny": [
-      "Read(~/Library/Messages/**)"
+      "Read(~/Library/Messages/**)",
+      "Edit(/Resources/Entitlements.plist)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-entitlements.sh"
+          }
+        ]
+      }
     ]
   }
 }
