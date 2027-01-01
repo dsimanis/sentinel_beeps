@@ -93,14 +93,28 @@ struct Panel: View {
         .disabled(service.active || service.busy)
     }
 
-    private var remote: some View {
-        Toggle(isOn: Binding(get: { service.remoteDisarm }, set: { enabled in
-            if enabled { service.confirmRemote = true }
-            else { service.setRemoteDisarm(false) }
+    private func openReplySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func enableReplies() {
+        service.setRemoteDisarm(true)
+        if service.replySetup.issue == .access { openReplySettings() }
+    }
+
+    @ViewBuilder private var remote: some View {
+        Toggle(isOn: Binding(get: { service.replySetup.ready }, set: { enabled in
+            if !enabled { service.setRemoteDisarm(false) }
+            else if service.remoteDisarm { enableReplies() }
+            else { service.confirmRemote = true }
         })) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Disarm by iMessage").fontWeight(.medium)
-                Text("Reply from your iPhone with the four words in the alert.")
+                Text(service.replySetup.issue != nil ? "Setup incomplete. Restore access or cancel setup to arm." :
+                     service.remoteDisarm && !service.active ? "Messages readable. Use Send test to verify replies." :
+                     "Reply from your iPhone with the four words in the alert.")
                     .foregroundStyle(.secondary).font(.caption)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,14 +123,21 @@ struct Panel: View {
         .disabled(service.active || service.busy)
         .alert("Allow disarming by iMessage?", isPresented: $service.confirmRemote) {
             Button("Cancel", role: .cancel) {}
-            Button("Open Full Disk Access…") {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-            Button("Enable") { service.setRemoteDisarm(true) }
+            Button("Enable") { enableReplies() }
         } message: {
-            Text("Use your own iMessage address on the same Apple Account. Anyone able to read and reply from your account can disarm the alarm for 10 minutes. Lock your Mac when away. Sentinel sends a confirmation after disarming.\n\nFull Disk Access is a broad permission. Sentinel reads new sent messages in this chat during alarms and reply tests. Grant access, reopen Sentinel, then enable this switch.")
+            Text("Use your own iMessage address on the same Apple Account. Anyone able to read and reply from your account can disarm the alarm for 10 minutes. Lock your Mac when away.\n\nSentinel needs access to ~/Library/Messages to check replies during alarms and tests. If access is missing, Enable opens Full Disk Access in System Settings.")
+        }
+        if let issue = service.replySetup.issue {
+            Text(issue.localizedDescription).foregroundStyle(.orange).font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if issue == .access {
+                    Button("Open Full Disk Access…", action: openReplySettings)
+                }
+                Button("Retry") { service.refreshReplyAccess() }
+                Button("Cancel Setup") { service.setRemoteDisarm(false) }
+            }
+            .disabled(service.active || service.busy)
         }
     }
 
@@ -169,10 +190,17 @@ struct Panel: View {
                 } else {
                     Toggle("Open at login", isOn: Binding(get: { service.login == .enabled }, set: service.setLogin))
                         .disabled(service.active)
+                    if service.loginIssue != nil {
+                        Button("Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                    }
                 }
                 Spacer()
                 Button("Quit Sentinel Beeps") { NSApp.terminate(nil) }
                     .buttonStyle(.link).disabled(service.active || service.busy)
+            }
+            if let issue = service.loginIssue {
+                Text(issue).font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let warning = service.audioError ?? service.error {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
@@ -189,7 +217,7 @@ struct Panel: View {
                     Button { service.prepare(sendTest: false) } label: {
                         Label("Arm Sentinel", systemImage: "shield.fill").frame(maxWidth: .infinity)
                     }
-                    .disabled(service.busy || !service.canArm || service.recipient.isEmpty)
+                    .disabled(service.busy || !service.canArm || service.recipient.isEmpty || service.replySetup.issue != nil)
                 }
                 Text(service.active ? "Use Touch ID or your Mac password to disarm." :
                      "While armed, your Mac stays awake with the lid open.")

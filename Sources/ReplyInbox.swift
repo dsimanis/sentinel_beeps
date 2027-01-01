@@ -1,16 +1,41 @@
 import Foundation
 import SQLite3
 
+// User consent survives a Settings round trip or a required app restart.
+// A readable database alone never opts the user in.
+struct ReplySetup {
+    private(set) var enabled: Bool
+    private(set) var issue: ReplyInbox.Failure?
+    var ready: Bool { enabled && issue == nil }
+
+    init(inbox: ReplyInbox, defaults: UserDefaults = .standard) {
+        enabled = defaults.bool(forKey: "remoteDisarm")
+        refresh(inbox: inbox)
+    }
+
+    mutating func setEnabled(_ value: Bool, inbox: ReplyInbox, defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: "remoteDisarm")
+        enabled = value
+        refresh(inbox: inbox)
+    }
+
+    mutating func refresh(inbox: ReplyInbox) {
+        issue = enabled ? inbox.checkAccess() : nil
+    }
+}
+
 /// Reads only candidate replies in the configured direct conversation. No Messages
 /// database handle, transaction or message body is retained between polls.
 struct ReplyInbox {
-    enum Failure: LocalizedError {
-        case access, schema, busy
+    enum Failure: LocalizedError, Equatable {
+        case access, missing, schema, busy
 
         var errorDescription: String? {
             switch self {
             case .access:
-                return "Can’t read Messages. Check Full Disk Access for Sentinel Beeps and reopen the app."
+                return "In Privacy & Security → Full Disk Access, add Sentinel Beeps. If offered, choose ~/Library/Messages. Then return here or reopen Sentinel."
+            case .missing:
+                return "Messages database not found. Open Messages, sign in, and retry."
             case .schema:
                 return "This Messages database is incompatible with remote disarm."
             case .busy:
@@ -30,7 +55,12 @@ struct ReplyInbox {
         var connection: OpaquePointer?
         let status = sqlite3_open_v2(url.path, &connection, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nil)
         defer { sqlite3_close(connection) }
-        guard status == SQLITE_OK, let connection else { throw Failure.access }
+        guard status == SQLITE_OK, let connection else {
+            // SQLite can report a stale errno when it refuses a symlink.
+            var info = stat()
+            if lstat(url.path, &info) == -1 && errno == ENOENT { throw Failure.missing }
+            throw Failure.access
+        }
         sqlite3_busy_timeout(connection, 100)
         return try operation(connection)
     }
@@ -39,15 +69,27 @@ struct ReplyInbox {
         var statement: OpaquePointer?
         let result = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
         if result == SQLITE_BUSY || result == SQLITE_LOCKED { throw Failure.busy }
-        if result == SQLITE_CANTOPEN || result == SQLITE_PERM || result == SQLITE_READONLY {
+        if result == SQLITE_CANTOPEN || result == SQLITE_PERM || result == SQLITE_READONLY ||
+           result == SQLITE_AUTH || result == SQLITE_IOERR {
             throw Failure.access
         }
         guard result == SQLITE_OK, let statement else { throw Failure.schema }
         return statement
     }
 
-    // Validate the query before offering remote disarm. A high-water mark also
-    // excludes already stored messages with a misleading timestamp.
+    // Compile the reply query without fetching any message rows.
+    func checkAccess() -> Failure? {
+        do {
+            _ = try read { db in sqlite3_finalize(try statement(Self.query, db: db)) }
+            return nil
+        } catch let failure as Failure {
+            return failure
+        } catch {
+            return .schema
+        }
+    }
+
+    // Exclude already stored messages, even those with misleading timestamps.
     func baseline() throws -> Int64 {
         try read { db in
             sqlite3_finalize(try statement(Self.query, db: db))

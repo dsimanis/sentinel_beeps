@@ -9,7 +9,8 @@ final class SentinelService: ObservableObject {
     @Published private(set) var detector = Detector()
     @Published private(set) var snapshot = Hardware.read()
     @Published private(set) var powerOnly = UserDefaults.standard.bool(forKey: "externalPowerOnly")
-    @Published private(set) var remoteDisarm = UserDefaults.standard.bool(forKey: "remoteDisarm")
+    @Published private(set) var replySetup: ReplySetup
+    var remoteDisarm: Bool { replySetup.enabled }
     @Published var confirmRemote = false
     @Published var recipient = UserDefaults.standard.string(forKey: "destination") ?? "" {
         didSet {
@@ -28,6 +29,7 @@ final class SentinelService: ObservableObject {
     @Published private(set) var audioError: String?
     @Published private(set) var error: String?
     @Published private(set) var login = SMAppService.mainApp.status
+    @Published private(set) var loginIssue: String?
     var onChange: (() -> Void)?
     private let monitor = Monitor()
     private let audio = AlarmAudio()
@@ -50,13 +52,16 @@ final class SentinelService: ObservableObject {
     }
 
     init() {
+        replySetup = ReplySetup(inbox: inbox)
         monitor.onUpdate = { [weak self] sample in self?.receive(sample) }
         monitor.start(armed: false)
     }
 
     func refresh() {
         login = SMAppService.mainApp.status
+        if login == .enabled || login == .requiresApproval { loginIssue = nil }
         receive(Hardware.read())
+        if !active && !busy { refreshReplyAccess() }
     }
 
     func setPowerOnly(_ enabled: Bool) {
@@ -69,29 +74,23 @@ final class SentinelService: ObservableObject {
     func setRemoteDisarm(_ enabled: Bool) {
         guard !active, !busy else { return }
         error = nil
-        if enabled && !checkInbox() { return }
         cancelReplies()
-        remoteDisarm = enabled
-        UserDefaults.standard.set(enabled, forKey: "remoteDisarm")
-        feedback = enabled ? "Use Send test to verify replies from your iPhone." : nil
+        feedback = nil
+        replySetup.setEnabled(enabled, inbox: inbox)
     }
 
-    private func checkInbox() -> Bool {
-        do {
-            _ = try inbox.baseline()
-            return true
-        } catch {
-            self.error = error.localizedDescription + " You can also turn off iMessage disarm."
-            return false
-        }
+    func refreshReplyAccess() {
+        replySetup.refresh(inbox: inbox)
     }
 
     func setLogin(_ enabled: Bool) {
+        guard !active else { return }
+        loginIssue = nil
         do {
-            if enabled { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
-            error = nil
-        } catch { self.error = error.localizedDescription }
+            try LoginItem.setEnabled(enabled)
+        } catch {
+            loginIssue = "Couldn’t change Open at login. \(error.localizedDescription) If you moved or rebuilt Sentinel, remove its old entry in Login Items and try again from Applications."
+        }
         login = SMAppService.mainApp.status
     }
 
@@ -112,8 +111,9 @@ final class SentinelService: ObservableObject {
             error = "Enter an iMessage email or phone number with country code, such as +1 202 555 0123."
             return
         }
+        refreshReplyAccess()
+        guard replySetup.issue == nil else { return }
         if !sendTest {
-            if remoteDisarm && !checkInbox() { return }
             guard canPlay() else { return }
             guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
                 error = "Set up a Mac password before arming."

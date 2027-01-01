@@ -1,5 +1,28 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
+
+enum LoginItem {
+    static var description: String {
+        switch SMAppService.mainApp.status {
+        case .enabled: return "enabled"
+        case .requiresApproval: return "requires approval in Login Items"
+        case .notRegistered: return "off"
+        case .notFound: return "no matching registration"
+        @unknown default: return "unknown"
+        }
+    }
+
+    static func setEnabled(_ enabled: Bool) throws {
+        let item = SMAppService.mainApp
+        if enabled {
+            guard item.status != .enabled, item.status != .requiresApproval else { return }
+            try item.register()
+        } else {
+            try item.unregister()
+        }
+    }
+}
 
 @main
 @MainActor
@@ -9,6 +32,23 @@ final class App: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
 
     static func main() {
+        // Run from the installed bundle so macOS checks the app's own identity.
+        switch CommandLine.arguments.dropFirst().first {
+        case "--check-configuration":
+            print("Open at login:", LoginItem.description)
+            print("Messages database:", ReplyInbox().checkAccess()?.localizedDescription ?? "readable")
+            return
+        case "--enable-open-at-login":
+            do {
+                try LoginItem.setEnabled(true)
+                print("Open at login:", LoginItem.description)
+            } catch {
+                print("Open at login failed:", error.localizedDescription)
+                exit(EXIT_FAILURE)
+            }
+            return
+        default: break
+        }
         let app = NSApplication.shared
         let delegate = App()
         app.delegate = delegate

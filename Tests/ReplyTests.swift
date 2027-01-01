@@ -7,10 +7,19 @@ enum ReplyTests {
             .appendingPathComponent("build").appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let inbox = ReplyInbox(url: url)
+        let suite = "SentinelTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var setup = ReplySetup(inbox: inbox, defaults: defaults)
+        check(!setup.enabled && setup.issue == nil, "replies default to off")
+        setup.setEnabled(true, inbox: inbox, defaults: defaults)
+        check(setup.enabled && !setup.ready && setup.issue == .missing, "missing database leaves setup pending")
+        setup = ReplySetup(inbox: inbox, defaults: defaults)
+        check(setup.enabled && setup.issue == .missing, "pending setup survives relaunch")
         do {
             _ = try inbox.baseline()
             check(false, "missing database denied")
-        } catch ReplyInbox.Failure.access {
+        } catch ReplyInbox.Failure.missing {
             check(!FileManager.default.fileExists(atPath: url.path), "missing database never created")
         }
         var db: OpaquePointer?
@@ -24,6 +33,8 @@ enum ReplyTests {
             _ = try inbox.baseline()
             check(false, "unexpected schema denied")
         } catch ReplyInbox.Failure.schema { check(true, "unexpected schema denied") }
+        setup.refresh(inbox: inbox)
+        check(setup.issue == .schema, "schema error is distinct from missing access")
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let recipient = "alex@example.org"
         sql("""
@@ -38,6 +49,24 @@ enum ReplyTests {
             INSERT INTO message(text) VALUES ('already stored');
             INSERT INTO chat_message_join VALUES (1,1);
             """)
+        setup.refresh(inbox: inbox)
+        check(setup.ready, "setup completes on returning to app")
+        let link = url.appendingPathExtension("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        defer { try? FileManager.default.removeItem(at: link) }
+        setup.refresh(inbox: ReplyInbox(url: link))
+        check(setup.enabled && !setup.ready && setup.issue == .access, "revocation switches off without losing consent")
+        setup.setEnabled(true, inbox: ReplyInbox(url: link), defaults: defaults)
+        check(!setup.ready && setup.issue == .access, "enabling again while denied keeps the switch off")
+        setup.refresh(inbox: inbox)
+        check(setup.ready, "restoring read access turns on the pending switch")
+        setup = ReplySetup(inbox: inbox, defaults: defaults)
+        check(setup.enabled && setup.issue == nil, "relaunch rechecks restored database access")
+        setup.refresh(inbox: ReplyInbox(url: link))
+        setup.setEnabled(false, inbox: inbox, defaults: defaults)
+        check(!setup.ready && !setup.enabled && setup.issue == nil, "cancel setup clears the pending request")
+        setup = ReplySetup(inbox: inbox, defaults: defaults)
+        check(!setup.enabled && setup.issue == nil, "read access alone never enables disarm")
         let baseline = try inbox.baseline()
         check(baseline == 1, "baseline uses most recent stored row")
         let typed = Data("\u{4}\u{b}streamtyped\u{0}NSString".utf8) +
