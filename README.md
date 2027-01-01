@@ -37,7 +37,7 @@ make
 open "build/Sentinel Beeps.app"
 ```
 
-If you prefer to keep the app in Applications, move it there before granting Messages access or enabling **Open at login**. The app starts disarmed every time.
+For daily use, quit Sentinel and move it to **Applications** before granting permissions or enabling **Open at login**. Always launch that copy. The app starts disarmed every time.
 
 ## Alarm modes
 
@@ -71,29 +71,59 @@ To test both alerts together, unplug your only active charger while armed. The s
 
 If someone calls to explain a disconnect and you confirm it’s safe, you can stop the alarm from your iPhone. **Disarm by iMessage** is optional and off by default. It works with either alarm mode.
 
-1. Use your own iMessage phone number or email as the recipient. Your Mac and iPhone need to share an Apple Account, and messages you send on the phone must appear on the Mac in the same conversation.
-2. While disarmed, turn on **Disarm by iMessage** and select **Open Full Disk Access…**. Add Sentinel Beeps under **System Settings → Privacy & Security → Full Disk Access**. Quit and reopen the app, then turn on the switch and select **Enable**.
-3. Click **Send test**. On your iPhone, send just the four words at the end of the test message back into that conversation. The Mac should show **Reply verified. Test complete.** within two minutes. This test stays silent and leaves Sentinel disarmed.
-4. Arm Sentinel and lock the Mac. During an alarm, reply with the **new** four words within **10 minutes**. For example, if the alert ends with `maple lantern river fox`, send exactly that line. Sentinel stops the siren, disarms, and asks Messages to send confirmation.
+1. Enter your own iMessage email or phone number as the recipient. Your Mac and iPhone must share an Apple Account. **Send replies from the exact address you entered.** If alerts go to your email, a reply from your phone number won’t work, even on the same account.
+2. While disarmed, click **Disarm by iMessage** and select **Enable**. If macOS denies access, Sentinel opens **System Settings → Privacy & Security → Full Disk Access**. The switch stays off until Sentinel can read the Messages database.
+3. Add the copy of Sentinel Beeps you use. On macOS 27.3 or later, select **Choose Folder** when offered and use **⇧⌘G** to enter `~/Library/Messages`. Accept **Quit & Reopen** if prompted. Sentinel checks again when you return or relaunch. Look for **Messages readable** and the switch turning on. If access is still denied, click the switch to reopen Settings or **Cancel Setup** to continue without remote disarm.
+4. Click **Send test**. On your iPhone, reply with just `disarm` in the same conversation within **2 minutes**. Look for **Reply verified. Test complete.** on the Mac. This test stays silent and leaves Sentinel disarmed.
+5. Arm Sentinel and lock the Mac. During an alarm, send `disarm` in the alert conversation within **10 minutes**. Sentinel stops the siren, disarms, and asks Messages to send confirmation.
 
-Capitalization, extra spaces, and a final period are fine. Send a new message instead of editing one. Five incorrect four-word replies close remote disarm for that alarm. If your reply doesn’t sync in time, use Touch ID or your password on the Mac.
+Capitalization and surrounding whitespace are fine. Send a new message with no punctuation or extra words. Sentinel ignores replies whose sender address is missing or different. If your reply doesn’t sync in time, use Touch ID or your password on the Mac.
 
 > [!IMPORTANT]
-> The phrase proves access to the conversation. Sentinel cannot distinguish your iPhone from someone typing on your unlocked Mac or another device signed in to your account. Lock the Mac and keep message previews private. Keep this option off if you require local authentication for every disarm.
+> Anyone who can send iMessages from your configured address in that conversation can disarm the alarm. The command is always the same. Sentinel cannot distinguish your iPhone from someone using your unlocked Mac or another signed-in device. Lock your Mac when away. Keep this option off if you require local authentication for every disarm.
 
 ## Privacy and permissions
 
 Monitoring runs locally in your login session. Sentinel stores the recipient and mode in your Mac’s preferences. It uses the [Messages script](Resources/Message.applescript) to send alerts through your account. There’s no separate server or sign-up.
 
-**Full Disk Access** is a [broad macOS permission](https://support.apple.com/en-us/149699). Only the optional reply feature needs it. Its [read-only SQLite query](Sources/ReplyInbox.swift) checks database availability and records a starting row number. During a reply test or alarm, it checks for new sent iMessages in the configured one-to-one conversation every two seconds. It ignores incoming messages, groups, SMS, RCS, edits, and reactions. Sentinel keeps no separate message history. The phrase remains in Messages like any other text.
+**Automation → Messages** allows sending. Only optional remote disarm needs access to the Messages database. [Apple’s folder-specific access](https://support.apple.com/en-us/149699) lets you restrict that permission to `~/Library/Messages` when offered. Sentinel needs neither Accessibility nor System & App Protection Override.
 
-The Messages database format is undocumented and may change. Repeat the reply test after macOS updates, moving the app, or rebuilding. If access fails before arming, turn the feature off to use the local alarm and outgoing alerts. Losing access during an alarm leaves the siren running.
+The [read-only access check](Sources/ReplyInbox.swift) prepares the query without fetching any message rows. At the start of a reply test or alarm, Sentinel records a starting row number. Every two seconds it checks for new iMessages in the configured one-to-one conversation. Messages can record a reply to yourself as sent, received, or both. Sentinel checks the sending address on a sent copy and the sender’s iMessage handle on a received copy. Either must match the configured recipient exactly. Duplicate copies can stop an alarm only once.
 
-Arming checks Messages access without sending anything. Each alarm makes one attempt to send a message like this one, with the Mac name, trigger, and time. Remote disarm adds instructions and a fresh phrase.
+Sentinel ignores groups, SMS, RCS, edits, reactions, and replies with an unknown sender. It keeps no separate message history.
+
+The Messages database format is undocumented and may change. Repeat the reply test after macOS updates, moving the app, or rebuilding. If access fails before arming, choose **Cancel Setup** to use the local alarm and outgoing alerts. Losing access during an alarm leaves the siren running.
+
+Arming checks Messages access without sending anything. Each alarm makes one attempt to send a message like this one, with the Mac name, trigger, and time. Remote disarm adds instructions for replying with `disarm`.
 
 > Sentinel Beeps alarm on Alex’s MacBook — External power disconnected at Dec 29, 2026, 12:45:03 PM.
 
 ## Troubleshooting
+
+<details>
+<summary><strong>My reply appears in Messages but the alarm keeps sounding</strong></summary>
+
+Use **Stop alarm and disarm** on the Mac if needed. While disarmed, run **Send test** and reply with just `disarm`. If Sentinel reports a different sender, check [Settings → Apps → Messages → Send & Receive](https://support.apple.com/en-us/101744) on your iPhone. Use the same sending address you entered in Sentinel.
+
+To check recent replies without sounding the alarm or sending anything, run this in Terminal with remote disarm enabled.
+
+```sh
+report=$(mktemp) && open -n -W --stdout "$report" "/Applications/Sentinel Beeps.app" --args --check-recent-replies && cat "$report"
+```
+
+This checks up to 64 eligible direct iMessages from the last hour in the configured conversation. It reports counts of matching sent and received commands, missing or different senders, and unreadable or long bodies. It never prints text or addresses, disarms the Mac, or replays past commands. Counts reflect database records, so one reply may appear more than once.
+
+</details>
+
+<details>
+<summary><strong>Permissions or Open at login stopped working after an update</strong></summary>
+
+The default build uses an ad hoc signature. Rebuilding can change the identity macOS uses to recognize Sentinel. Before replacing an ad hoc build, turn off **Open at login** and quit the old copy. Use the same installation path and a consistent Apple signing identity for future builds when available.
+
+- **Open at login** — In **System Settings → General → Login Items & Extensions**, remove the old Sentinel Beeps entry from **Open at Login**. Launch the copy in Applications and enable the checkbox again. Approve it in Settings if requested.
+- **Disarm by iMessage** — If access is still denied, remove Sentinel Beeps from **Privacy & Security → Full Disk Access** and add the current app. Select the Messages folder if offered. Reopen Sentinel and repeat **Send test**.
+
+</details>
 
 <details>
 <summary><strong>Messages access was denied or the alert didn’t arrive</strong></summary>
@@ -127,6 +157,14 @@ Sentinel listens for speaker changes through Core Audio and checks again every 2
 | `make test` | Checks simulated disconnects, reply verification against a synthetic database, recipient validation, and audio behavior without reading personal messages, sending alerts, or playing sound. |
 | `make probe` | Reads this Mac’s ports and power state, then runs a silent 3.5-second playback check without changing speaker levels. |
 | `make verify` | Builds the app and checks its property lists and code signature. |
+
+To check the installed app’s login status and database access without reading message rows or changing preferences, run the following in Terminal. Launching through `open` lets macOS evaluate Sentinel’s permissions independently of Terminal.
+
+```sh
+report=$(mktemp) && open -n -W --stdout "$report" "/Applications/Sentinel Beeps.app" --args --check-configuration && cat "$report"
+```
+
+To request login registration for that copy, change `--check-configuration` to `--enable-open-at-login`. This uses the same macOS service as the checkbox. Any required approval still happens in System Settings.
 
 [Monitor.swift](Sources/Monitor.swift) samples port state every 250 ms while armed and listens for power changes. It tracks new connections and uses connection counters when available to catch quick reconnections. [SentinelService.swift](Sources/SentinelService.swift) coordinates the [siren](Sources/Siren.swift), [iMessage alert](Sources/Messages.swift), and authentication.
 
